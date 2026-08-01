@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>円錐曲線インタラクティブ探索</title>
+  <script src="https://cdn.tailwindcss.com">
+    function escapeHtml(s) {
+      return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+    }
+</script>
+  <style>
+    body { background: #0c0e1a; color: #dde3f5; }
+    canvas { display: block; }
+    input[type=range] { accent-color: #f59e0b; }
+    .panel { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); }
+    .mode-btn { transition: all 0.2s; border: 2px solid transparent; }
+    .mode-btn.active { border-color: #f59e0b; background: rgba(245,158,11,0.15); }
+    .mono { font-family: 'Courier New', monospace; }
+    .formula-box { background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.15); }
+    .param-row { border-bottom: 1px solid rgba(255,255,255,0.06); }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center py-6 px-4">
+  <h1 class="text-3xl font-bold mb-2 text-amber-300">円錐曲線インタラクティブ探索</h1>
+  <p class="text-sm text-gray-400 mb-6">放物線・楕円・双曲線・円の生成をリアルタイムで可視化 — 離心率で形状を連続変化</p>
+
+  <div class="flex flex-col lg:flex-row gap-6 w-full max-w-6xl">
+    <!-- Main canvas -->
+    <div class="flex-1 flex flex-col items-center">
+      <div class="panel rounded-xl p-3">
+        <canvas id="conicCanvas" width="560" height="520"
+          class="rounded-lg w-full max-w-lg"
+          style="background:#08091a;"
+          aria-label="円錐曲線描画キャンバス"></canvas>
+      </div>
+
+      <!-- Live equation display -->
+      <div class="formula-box rounded-xl p-4 mt-4 w-full max-w-lg">
+        <div class="text-center mb-2">
+          <span class="text-xs text-gray-400">標準方程式</span>
+        </div>
+        <div id="equationDisplay" class="mono text-center text-xl text-yellow-300 font-bold min-h-8">
+          x²/a² + y²/b² = 1
+        </div>
+        <div id="equationAlt" class="mono text-center text-sm text-gray-400 mt-1">
+          (楕円: a > b > 0)
+        </div>
+      </div>
+    </div>
+
+    <!-- Controls + info -->
+    <div class="w-full lg:w-80 flex flex-col gap-4">
+      <!-- Conic mode selection -->
+      <div class="panel rounded-xl p-4">
+        <h2 class="text-sm font-semibold text-amber-300 mb-3">円錐曲線の種類</h2>
+        <div class="grid grid-cols-2 gap-2">
+          <button class="mode-btn rounded-xl py-3 px-2 text-center" data-mode="circle" aria-label="円">
+            <div class="text-2xl mb-1">○</div>
+            <div class="font-bold text-sm text-blue-300">円</div>
+            <div class="text-xs text-gray-400">e = 0</div>
+          </button>
+          <button class="mode-btn active rounded-xl py-3 px-2 text-center" data-mode="ellipse" aria-label="楕円">
+            <div class="text-2xl mb-1">⬭</div>
+            <div class="font-bold text-sm text-green-300">楕円</div>
+            <div class="text-xs text-gray-400">0 &lt; e &lt; 1</div>
+          </button>
+          <button class="mode-btn rounded-xl py-3 px-2 text-center" data-mode="parabola" aria-label="放物線">
+            <div class="text-2xl mb-1">∪</div>
+            <div class="font-bold text-sm text-yellow-300">放物線</div>
+            <div class="text-xs text-gray-400">e = 1</div>
+          </button>
+          <button class="mode-btn rounded-xl py-3 px-2 text-center" data-mode="hyperbola" aria-label="双曲線">
+            <div class="text-2xl mb-1">⌒⌣</div>
+            <div class="font-bold text-sm text-red-300">双曲線</div>
+            <div class="text-xs text-gray-400">e &gt; 1</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Parameters -->
+      <div class="panel rounded-xl p-4 space-y-4">
+        <h2 class="text-sm font-semibold text-amber-300">パラメータ</h2>
+
+        <div id="eccentricityControl">
+          <label class="flex justify-between text-xs mb-1">
+            <span class="text-gray-300">離心率 e</span>
+            <span id="lblEcc" class="text-amber-300 font-bold mono">0.60</span>
+          </label>
+          <input type="range" id="slEcc" min="0" max="0.99" step="0.01" value="0.6"
+            class="w-full" aria-label="離心率スライダー">
+          <div class="flex justify-between text-xs text-gray-500 mt-1">
+            <span>0 (円)</span><span>0.5 (楕円)</span><span>→1 (放物線)</span>
+          </div>
+        </div>
+
+        <div id="aControl">
+          <label class="flex justify-between text-xs mb-1">
+            <span class="text-gray-300">半長軸 a</span>
+            <span id="lblA" class="text-green-300 font-bold mono">2.00</span>
+          </label>
+          <input type="range" id="slA" min="0.5" max="4" step="0.1" value="2"
+            class="w-full" aria-label="半長軸 a スライダー">
+        </div>
+
+        <div id="parabolaPControl" style="display:none">
+          <label class="flex justify-between text-xs mb-1">
+            <span class="text-gray-300">焦点距離 p</span>
+            <span id="lblP" class="text-yellow-300 font-bold mono">1.00</span>
+          </label>
+          <input type="range" id="slP" min="0.3" max="3" step="0.1" value="1"
+            class="w-full" aria-label="焦点距離 p スライダー">
+        </div>
+
+        <div>
+          <label class="flex justify-between text-xs mb-1">
+            <span class="text-gray-300">アニメ速度</span>
+            <span id="lblAnimSpeed" class="text-cyan-300 font-bold mono">1.0×</span>
+          </label>
+          <input type="range" id="slAnimSpeed" min="0" max="3" step="0.1" value="1"
+            class="w-full" aria-label="アニメーション速度">
+        </div>
+
+        <div class="flex gap-2">
+          <button id="btnPause"
+            class="flex-1 py-2 rounded-lg text-sm font-semibold bg-amber-700 hover:bg-amber-600 transition-colors"
+            aria-label="アニメーション一時停止">一時停止</button>
+          <button id="btnReset"
+            class="flex-1 py-2 rounded-lg text-sm font-semibold bg-gray-700 hover:bg-gray-600 transition-colors"
+            aria-label="パラメータリセット">リセット</button>
+        </div>
+      </div>
+
+      <!-- Display toggles -->
+      <div class="panel rounded-xl p-4 space-y-2">
+        <h2 class="text-sm font-semibold text-amber-300 mb-1">表示設定</h2>
+        <div class="flex items-center gap-2">
+          <input type="checkbox" id="chkFoci" checked class="w-4 h-4" aria-label="焦点を表示">
+          <label for="chkFoci" class="text-xs text-gray-300 cursor-pointer">焦点を表示</label>
+        </div>
+        <div class="flex items-center gap-2">
+          <input type="checkbox" id="chkDirectrix" checked class="w-4 h-4" aria-label="準線を表示">
+          <label for="chkDirectrix" class="text-xs text-gray-300 cursor-pointer">準線を表示</label>
+        </div>
+        <div class="flex items-center gap-2">
+          <input type="checkbox" id="chkAxes" checked class="w-4 h-4" aria-label="軸を表示">
+          <label for="chkAxes" class="text-xs text-gray-300 cursor-pointer">対称軸を表示</label>
+        </div>
+        <div class="flex items-center gap-2">
+          <input type="checkbox" id="chkAsymptote" checked class="w-4 h-4" aria-label="漸近線を表示">
+          <label for="chkAsymptote" class="text-xs text-gray-300 cursor-pointer">漸近線（双曲線）を表示</label>
+        </div>
+        <div class="flex items-center gap-2">
+          <input type="checkbox" id="chkGrid" checked class="w-4 h-4" aria-label="グリッドを表示">
+          <label for="chkGrid" class="text-xs text-gray-300 cursor-pointer">グリッドを表示</label>
+        </div>
+      </div>
+
+      <!-- Parameter info panel -->
+      <div class="panel rounded-xl p-4">
+        <h2 class="text-sm font-semibold text-amber-300 mb-3">幾何学パラメータ</h2>
+        <div class="space-y-2 text-xs">
+          <div class="param-row flex justify-between py-1">
+            <span class="text-gray-400">a（半長軸）</span>
+            <span id="infoA" class="mono text-green-300">2.000</span>
+          </div>
+          <div class="param-row flex justify-between py-1">
+            <span class="text-gray-400">b（半短軸）</span>
+            <span id="infoB" class="mono text-blue-300">-</span>
+          </div>
+          <div class="param-row flex justify-between py-1">
+            <span class="text-gray-400">c（焦点距離）</span>
+            <span id="infoC" class="mono text-pink-300">-</span>
+          </div>
+          <div class="param-row flex justify-between py-1">
+            <span class="text-gray-400">e（離心率）= c/a</span>
+            <span id="infoE" class="mono text-amber-300">0.60</span>
+          </div>
+          <div class="param-row flex justify-between py-1">
+            <span class="text-gray-400">焦点位置</span>
+            <span id="infoFoci" class="mono text-yellow-300">-</span>
+          </div>
+          <div class="flex justify-between py-1">
+            <span class="text-gray-400">準線</span>
+            <span id="infoDirectrix" class="mono text-cyan-300">-</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Geometry explanation -->
+      <div class="panel rounded-xl p-4">
+        <h2 class="text-sm font-semibold text-amber-300 mb-2">幾何学的意味</h2>
+        <div id="explanationPanel" class="text-xs text-gray-300 leading-relaxed">
+          楕円: 2つの焦点からの距離の和が一定の点の軌跡。<br>
+          e &lt; 1 の場合、e が小さいほど円に近い形状になる。<br>
+          半長軸 a、半短軸 b は b² = a²(1-e²) の関係。
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('conicCanvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const CX = W / 2, CY = H / 2;
+    const SCALE = 70; // pixels per unit
+
+    let mode = 'ellipse';
+    let animating = true;
+    let animTime = 0;
+    let lastTs = null;
+    let animSpeed = 1.0;
+
+    const params = {
+      ecc: 0.6, // eccentricity
+      a: 2.0,   // semi-major axis
+      p: 1.0,   // parabola: focus parameter
+      showFoci: true,
+      showDirectrix: true,
+      showAxes: true,
+      showAsymptote: true,
+      showGrid: true
+    };
+
+    const explanations = {
+      circle:    '円: 1つの中心から等距離の点の軌跡。<br>離心率 e = 0。楕円の特殊ケース。<br>方程式: x² + y² = r²（半径 r = a）',
+      ellipse:   '楕円: 2つの焦点 F₁, F₂ からの距離の和 |PF₁| + |PF₂| = 2a が一定の点の軌跡。<br>b² = a²(1-e²)、焦点距離 c = ae',
+      parabola:  '放物線: 焦点Fと準線からの距離が等しい点の軌跡 |PF| = |Pd|。<br>離心率 e = 1（ちょうど）。頂点を通る軸: 対称軸',
+      hyperbola: '双曲線: 2つの焦点からの距離の差 ||PF₁| - |PF₂|| = 2a が一定の点の軌跡。<br>b² = a²(e²-1)、漸近線: y = ±(b/a)x'
+    };
+
+    function toCanvasX(x) { return CX + x * SCALE; }
+    function toCanvasY(y) { return CY - y * SCALE; }
+
+    function drawGrid() {
+      if (!params.showGrid) return;
+      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+      ctx.lineWidth = 0.5;
+      const step = SCALE;
+      for (let x = CX % step; x < W; x += step) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+      }
+      for (let y = CY % step; y < H; y += step) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      }
+      // Axes
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, CY); ctx.lineTo(W, CY); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(CX, 0); ctx.lineTo(CX, H); ctx.stroke();
+
+      // Tick labels
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.font = '9px Courier New';
+      ctx.textAlign = 'center';
+      for (let i = -5; i <= 5; i++) {
+        if (i === 0) continue;
+        const px = CX + i * SCALE;
+        if (px > 10 && px < W - 10) {
+          ctx.fillText(i, px, CY + 12);
+        }
+        const py = CY - i * SCALE;
+        if (py > 10 && py < H - 10) {
+          ctx.textAlign = 'right';
+          ctx.fillText(i, CX - 4, py + 3);
+          ctx.textAlign = 'center';
+        }
+      }
+    }
+
+    function getEllipseParams() {
+      const e = params.ecc, a = params.a;
+      const b = a * Math.sqrt(1 - e * e);
+      const c = a * e;
+      return { a, b, c, e };
+    }
+
+    function drawCircle() {
+      const r = params.a;
+      ctx.beginPath();
+      ctx.arc(CX, CY, r * SCALE, 0, Math.PI * 2);
+      ctx.strokeStyle = '#3b82f6';
+      ctx.lineWidth = 2.5;
+      ctx.shadowColor = '#3b82f6';
+      ctx.shadowBlur = 8;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Center
+      ctx.beginPath();
+      ctx.arc(CX, CY, 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+
+      updateInfoPanel({ a: r, b: r, c: 0, e: 0 });
+      updateEquation('circle', r, r, 0, 0);
+      updateInfoText('circle', r, r, 0, 0);
+    }
+
+    function drawEllipse(e, a, b, c) {
+      // Draw ellipse
+      ctx.beginPath();
+      for (let theta = 0; theta <= Math.PI * 2 + 0.01; theta += 0.01) {
+        const x = a * Math.cos(theta);
+        const y = b * Math.sin(theta);
+        const px = toCanvasX(x), py = toCanvasY(y);
+        if (theta === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = '#22c55e';
+      ctx.lineWidth = 2.5;
+      ctx.shadowColor = '#22c55e';
+      ctx.shadowBlur = 8;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Foci
+      if (params.showFoci) {
+        [c, -c].forEach(fx => {
+          const px = toCanvasX(fx);
+          ctx.beginPath();
+          ctx.arc(px, CY, 6, 0, Math.PI * 2);
+          ctx.fillStyle = '#f59e0b';
+          ctx.fill();
+          ctx.font = '10px Courier New';
+          ctx.fillStyle = '#f59e0b';
+          ctx.textAlign = 'center';
+          ctx.fillText(fx > 0 ? 'F₁' : 'F₂', px, CY + 18);
+        });
+      }
+
+      // Directrix lines: x = ±a/e = ±a²/c
+      if (params.showDirectrix && c > 0) {
+        const dx = (a * a) / c;
+        ctx.setLineDash([6, 6]);
+        ctx.strokeStyle = 'rgba(251,191,36,0.5)';
+        ctx.lineWidth = 1;
+        [dx, -dx].forEach(dxv => {
+          const px = toCanvasX(dxv);
+          if (px > 0 && px < W) {
+            ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, H); ctx.stroke();
+            ctx.fillStyle = 'rgba(251,191,36,0.7)';
+            ctx.font = '9px Courier New';
+            ctx.textAlign = 'center';
+            ctx.fillText('準線', px, 14);
+          }
+        });
+        ctx.setLineDash([]);
+      }
+
+      // Symmetry axes
+      if (params.showAxes) {
+        ctx.setLineDash([3, 6]);
+        ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(0, CY); ctx.lineTo(W, CY); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(CX, 0); ctx.lineTo(CX, H); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    function drawParabola() {
+      const p = params.p;
+      // y² = 4px → x = y²/(4p)
+      ctx.beginPath();
+      const steps = 200;
+      for (let i = 0; i <= steps; i++) {
+        const yv = (i / steps * 8 - 4); // y from -4 to 4
+        const xv = (yv * yv) / (4 * p);
+        const px = toCanvasX(xv), py = toCanvasY(yv);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = 2.5;
+      ctx.shadowColor = '#eab308';
+      ctx.shadowBlur = 8;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Vertex
+      const vx = toCanvasX(0), vy = toCanvasY(0);
+      ctx.beginPath();
+      ctx.arc(vx, vy, 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.7)';
+      ctx.font = '10px Courier New';
+      ctx.textAlign = 'center';
+      ctx.fillText('頂点', vx, vy - 12);
+
+      // Focus: (p, 0)
+      if (params.showFoci) {
+        const fpx = toCanvasX(p);
+        ctx.beginPath();
+        ctx.arc(fpx, CY, 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fill();
+        ctx.fillStyle = '#f59e0b';
+        ctx.font = '10px Courier New';
+        ctx.textAlign = 'center';
+        ctx.fillText('F', fpx, CY + 18);
+      }
+
+      // Directrix: x = -p
+      if (params.showDirectrix) {
+        const dpx = toCanvasX(-p);
+        ctx.setLineDash([6, 6]);
+        ctx.strokeStyle = 'rgba(251,191,36,0.5)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(dpx, 0); ctx.lineTo(dpx, H); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(251,191,36,0.7)';
+        ctx.font = '9px Courier New';
+        ctx.textAlign = 'center';
+        ctx.fillText('準線 x=-p', dpx, 14);
+      }
+
+      // Symmetry axis (x-axis)
+      if (params.showAxes) {
+        ctx.setLineDash([3, 6]);
+        ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(0, CY); ctx.lineTo(W, CY); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      updateInfoPanel({ a: '-', b: '-', c: p.toFixed(3), e: '1.000' });
+      const infoFoci = `(${p.toFixed(2)}, 0)`;
+      const infoDir = `x = -${p.toFixed(2)}`;
+      document.getElementById('infoFoci').textContent = infoFoci;
+      document.getElementById('infoDirectrix').textContent = infoDir;
+      document.getElementById('infoA').textContent = '-';
+      document.getElementById('infoB').textContent = '-';
+      document.getElementById('infoC').textContent = p.toFixed(3);
+      document.getElementById('infoE').textContent = '1.000';
+      document.getElementById('equationDisplay').textContent = `y² = ${(4 * p).toFixed(2)}x`;
+      document.getElementById('equationAlt').textContent = '(放物線: 焦点距離 p = ' + p.toFixed(2) + ')';
+      document.getElementById('explanationPanel').innerHTML = explanations.parabola;
+    }
+
+    function drawHyperbola() {
+      const e = Math.max(1.01, params.ecc + 1.01); // e > 1 for hyperbola
+      const a = params.a;
+      const c = a * e;
+      const b = Math.sqrt(c * c - a * a);
+
+      // Draw two branches
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2.5;
+      ctx.shadowColor = '#ef4444';
+      ctx.shadowBlur = 8;
+
+      // Right branch: x = a*cosh(t), y = b*sinh(t)
+      for (const sign of [1, -1]) {
+        ctx.beginPath();
+        const steps = 200;
+        for (let i = 0; i <= steps; i++) {
+          const t = (i / steps) * 4 - 2;
+          const xv = sign * a * Math.cosh(t);
+          const yv = b * Math.sinh(t);
+          if (Math.abs(toCanvasX(xv)) > W + 50 || Math.abs(toCanvasY(yv)) > H + 50) continue;
+          const px = toCanvasX(xv), py = toCanvasY(yv);
+          if (i === 0 || (sign === -1 && i === steps)) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      ctx.shadowBlur = 0;
+
+      // Foci
+      if (params.showFoci) {
+        [c, -c].forEach(fx => {
+          const px = toCanvasX(fx);
+          if (px > -20 && px < W + 20) {
+            ctx.beginPath();
+            ctx.arc(px, CY, 6, 0, Math.PI * 2);
+            ctx.fillStyle = '#f59e0b';
+            ctx.fill();
+            ctx.fillStyle = '#f59e0b';
+            ctx.font = '10px Courier New';
+            ctx.textAlign = 'center';
+            ctx.fillText(fx > 0 ? 'F₁' : 'F₂', px, CY + 18);
+          }
+        });
+      }
+
+      // Directrix: x = ±a/e = ±a²/c
+      if (params.showDirectrix && c > 0) {
+        const dx = (a * a) / c;
+        ctx.setLineDash([6, 6]);
+        ctx.strokeStyle = 'rgba(251,191,36,0.4)';
+        ctx.lineWidth = 1;
+        [dx, -dx].forEach(dxv => {
+          const px = toCanvasX(dxv);
+          if (px > 0 && px < W) {
+            ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, H); ctx.stroke();
+            ctx.fillStyle = 'rgba(251,191,36,0.6)';
+            ctx.font = '9px Courier New';
+            ctx.textAlign = 'center';
+            ctx.fillText('準線', px, 14);
+          }
+        });
+        ctx.setLineDash([]);
+      }
+
+      // Asymptotes: y = ±(b/a)x
+      if (params.showAsymptote) {
+        const slope = b / a;
+        ctx.setLineDash([5, 5]);
+        ctx.strokeStyle = 'rgba(251,113,133,0.4)';
+        ctx.lineWidth = 1;
+        // Line 1: y = slope * x
+        const x1 = W / SCALE;
+        ctx.beginPath();
+        ctx.moveTo(toCanvasX(-x1), toCanvasY(-slope * x1));
+        ctx.lineTo(toCanvasX(x1), toCanvasY(slope * x1));
+        ctx.stroke();
+        // Line 2: y = -slope * x
+        ctx.beginPath();
+        ctx.moveTo(toCanvasX(-x1), toCanvasY(slope * x1));
+        ctx.lineTo(toCanvasX(x1), toCanvasY(-slope * x1));
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(251,113,133,0.6)';
+        ctx.font = '9px Courier New';
+        ctx.textAlign = 'left';
+        ctx.fillText(`漸近線 y=±${(b/a).toFixed(2)}x`, 5, 14);
+      }
+
+      // Axes
+      if (params.showAxes) {
+        ctx.setLineDash([3, 6]);
+        ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(0, CY); ctx.lineTo(W, CY); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(CX, 0); ctx.lineTo(CX, H); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      updateInfoPanel({ a: a.toFixed(3), b: b.toFixed(3), c: c.toFixed(3), e: e.toFixed(3) });
+      document.getElementById('infoFoci').textContent = `(±${c.toFixed(2)}, 0)`;
+      document.getElementById('infoDirectrix').textContent = `x = ±${(a*a/c).toFixed(2)}`;
+      document.getElementById('equationDisplay').textContent =
+        `x²/${(a*a).toFixed(2)} - y²/${(b*b).toFixed(2)} = 1`;
+      document.getElementById('equationAlt').textContent =
+        `(双曲線: a=${a.toFixed(2)}, b=${b.toFixed(2)}, e=${e.toFixed(2)})`;
+      document.getElementById('explanationPanel').innerHTML = explanations.hyperbola;
+    }
+
+    function updateInfoPanel({ a, b, c, e }) {
+      document.getElementById('infoA').textContent = typeof a === 'number' ? a.toFixed(3) : a;
+      document.getElementById('infoB').textContent = typeof b === 'number' ? b.toFixed(3) : b;
+      document.getElementById('infoC').textContent = typeof c === 'number' ? c.toFixed(3) : c;
+      document.getElementById('infoE').textContent = typeof e === 'number' ? e.toFixed(3) : e;
+    }
+
+    function updateEquation(mode, a, b, c, e) {
+      const eqs = {
+        circle:   { eq: `x² + y² = ${(a*a).toFixed(2)}`, alt: `(円: 半径 r = ${a.toFixed(2)})` },
+        ellipse:  { eq: `x²/${(a*a).toFixed(2)} + y²/${(b*b).toFixed(2)} = 1`, alt: `(楕円: a=${a.toFixed(2)}, b=${b.toFixed(2)}, e=${e.toFixed(2)})` },
+      };
+      if (eqs[mode]) {
+        document.getElementById('equationDisplay').textContent = eqs[mode].eq;
+        document.getElementById('equationAlt').textContent = eqs[mode].alt;
+      }
+    }
+
+    function updateInfoText(mode, a, b, c, e) {
+      if (mode === 'circle') {
+        document.getElementById('infoA').textContent = a.toFixed(3);
+        document.getElementById('infoB').textContent = b.toFixed(3);
+        document.getElementById('infoC').textContent = '0.000';
+        document.getElementById('infoE').textContent = '0.000';
+        document.getElementById('infoFoci').textContent = '(0, 0) 中心のみ';
+        document.getElementById('infoDirectrix').textContent = '(定義なし)';
+        document.getElementById('explanationPanel').innerHTML = explanations.circle;
+      } else if (mode === 'ellipse') {
+        document.getElementById('infoA').textContent = a.toFixed(3);
+        document.getElementById('infoB').textContent = b.toFixed(3);
+        document.getElementById('infoC').textContent = c.toFixed(3);
+        document.getElementById('infoE').textContent = e.toFixed(3);
+        document.getElementById('infoFoci').textContent = `(±${c.toFixed(2)}, 0)`;
+        const dr = c > 0 ? (a*a/c).toFixed(2) : '∞';
+        document.getElementById('infoDirectrix').textContent = `x = ±${dr}`;
+        document.getElementById('explanationPanel').innerHTML = explanations.ellipse;
+      }
+    }
+
+    function render() {
+      ctx.fillStyle = '#08091a';
+      ctx.fillRect(0, 0, W, H);
+      drawGrid();
+
+      if (mode === 'circle') {
+        drawCircle();
+      } else if (mode === 'ellipse') {
+        const { a, b, c, e } = getEllipseParams();
+        drawEllipse(e, a, b, c);
+        updateEquation('ellipse', a, b, c, e);
+        updateInfoText('ellipse', a, b, c, e);
+      } else if (mode === 'parabola') {
+        drawParabola();
+      } else if (mode === 'hyperbola') {
+        drawHyperbola();
+      }
+    }
+
+    // Animation: ecc oscillates
+    function animate(ts) {
+      if (!lastTs) lastTs = ts;
+      const dt = (ts - lastTs) / 1000;
+      lastTs = ts;
+
+      if (animating && animSpeed > 0 && (mode === 'ellipse' || mode === 'circle')) {
+        animTime += dt * animSpeed * 0.3;
+        // Gently oscillate ecc between 0 and 0.95
+        if (mode === 'ellipse') {
+          const newEcc = 0.5 + 0.48 * Math.sin(animTime);
+          params.ecc = Math.max(0.01, Math.min(0.98, newEcc));
+          document.getElementById('slEcc').value = params.ecc;
+          document.getElementById('lblEcc').textContent = params.ecc.toFixed(2);
+        }
+      }
+
+      render();
+      requestAnimationFrame(animate);
+    }
+
+    // Mode buttons
+    document.querySelectorAll('.mode-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        mode = btn.dataset.mode;
+
+        // Show/hide relevant controls
+        const isEllipse = mode === 'ellipse' || mode === 'circle';
+        const isParabola = mode === 'parabola';
+        const isHyperbola = mode === 'hyperbola';
+
+        document.getElementById('eccentricityControl').style.display = isParabola ? 'none' : '';
+        document.getElementById('parabolaPControl').style.display = isParabola ? '' : 'none';
+        document.getElementById('aControl').style.display = isParabola ? 'none' : '';
+        document.getElementById('chkAsymptote').parentElement.style.display = isHyperbola ? '' : 'none';
+      });
+    });
+
+    // Sliders
+    document.getElementById('slEcc').addEventListener('input', e => {
+      params.ecc = parseFloat(e.target.value);
+      document.getElementById('lblEcc').textContent = params.ecc.toFixed(2);
+    });
+    document.getElementById('slA').addEventListener('input', e => {
+      params.a = parseFloat(e.target.value);
+      document.getElementById('lblA').textContent = params.a.toFixed(2);
+    });
+    document.getElementById('slP').addEventListener('input', e => {
+      params.p = parseFloat(e.target.value);
+      document.getElementById('lblP').textContent = params.p.toFixed(2);
+    });
+    document.getElementById('slAnimSpeed').addEventListener('input', e => {
+      animSpeed = parseFloat(e.target.value);
+      document.getElementById('lblAnimSpeed').textContent = animSpeed.toFixed(1) + '×';
+    });
+
+    // Checkboxes
+    ['chkFoci','chkDirectrix','chkAxes','chkAsymptote','chkGrid'].forEach(id => {
+      const prop = {
+        chkFoci: 'showFoci', chkDirectrix: 'showDirectrix',
+        chkAxes: 'showAxes', chkAsymptote: 'showAsymptote', chkGrid: 'showGrid'
+      }[id];
+      document.getElementById(id).addEventListener('change', e => { params[prop] = e.target.checked; });
+    });
+
+    document.getElementById('btnPause').addEventListener('click', () => {
+      animating = !animating;
+      document.getElementById('btnPause').textContent = animating ? '一時停止' : '再開';
+    });
+    document.getElementById('btnReset').addEventListener('click', () => {
+      params.ecc = 0.6; params.a = 2.0; params.p = 1.0;
+      document.getElementById('slEcc').value = 0.6;
+      document.getElementById('slA').value = 2.0;
+      document.getElementById('slP').value = 1.0;
+      document.getElementById('lblEcc').textContent = '0.60';
+      document.getElementById('lblA').textContent = '2.00';
+      document.getElementById('lblP').textContent = '1.00';
+      animTime = 0;
+    });
+
+    // Init
+    document.getElementById('chkAsymptote').parentElement.style.display = 'none';
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
